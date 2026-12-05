@@ -265,9 +265,18 @@ export function buildListingsWhere(f: ListingsFilter): BuiltQuery {
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", binds };
 }
 
-function orderClause(sort: string | undefined, order: "asc" | "desc" | undefined): string {
-  const col = SORTABLE[sort ?? "price"] ?? SORTABLE["price"];
-  const dir = order === "desc" ? "DESC" : "ASC";
+/**
+ * Orders listings with unknown values last. A price filter already rules out unknown prices, so a
+ * price sort under one drops the null test and walks the (country, price_eur) index page by page
+ * instead of sorting every listing of the country on each call.
+ */
+function orderClause(f: ListingsFilter): string {
+  const key = SORTABLE[f.sort ?? "price"] ? (f.sort ?? "price") : "price";
+  const col = SORTABLE[key];
+  const dir = f.order === "desc" ? "DESC" : "ASC";
+  if (key === "price" && (f.price_min != null || f.price_max != null)) {
+    return `ORDER BY ${col} ${dir}, l.id ASC`;
+  }
   return `ORDER BY (${col}) IS NULL, (${col}) ${dir}, l.id ASC`;
 }
 
@@ -288,7 +297,7 @@ export async function queryListings(db: D1Database, f: ListingsFilter): Promise<
     .first<{ n: number }>();
 
   const { results } = await db
-    .prepare(`SELECT l.* ${base} ${orderClause(f.sort, f.order)} LIMIT ? OFFSET ?`)
+    .prepare(`SELECT l.* ${base} ${orderClause(f)} LIMIT ? OFFSET ?`)
     .bind(...binds, limit, offset)
     .all<ListingRow>();
 
