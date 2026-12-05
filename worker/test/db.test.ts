@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildListingsWhere } from "../src/db";
+import { buildListingsWhere, knownTotal } from "../src/db";
 
 describe("buildListingsWhere", () => {
   it("returns no WHERE clause and no binds for an empty filter", () => {
@@ -83,5 +83,22 @@ describe("buildListingsWhere", () => {
     });
     const placeholders = (q.where.match(/\?/g) ?? []).length;
     expect(placeholders).toBe(q.binds.length);
+  });
+});
+
+describe("knownTotal", () => {
+  it("takes a short page as the end of the matches", () => {
+    expect(knownTotal(12, 50, 0)).toBe(12);
+    expect(knownTotal(7, 50, 100)).toBe(107);
+  });
+
+  it("takes an empty first page as no matches", () => {
+    expect(knownTotal(0, 50, 0)).toBe(0);
+  });
+
+  it("leaves a full page or an empty page past the start to the count", () => {
+    expect(knownTotal(50, 50, 0)).toBeNull();
+    expect(knownTotal(50, 50, 200)).toBeNull();
+    expect(knownTotal(0, 50, 300)).toBeNull();
   });
 });

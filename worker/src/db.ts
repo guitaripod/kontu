@@ -291,17 +291,29 @@ export async function queryListings(db: D1Database, f: ListingsFilter): Promise<
   const offset = Math.max(f.offset ?? 0, 0);
 
   const base = `FROM listings l LEFT JOIN listing_scores sc ON sc.listing_id = l.id ${where}`;
-  const totalRow = await db
-    .prepare(`SELECT COUNT(*) AS n FROM listings l ${where}`)
-    .bind(...binds)
-    .first<{ n: number }>();
-
   const { results } = await db
     .prepare(`SELECT l.* ${base} ${orderClause(f)} LIMIT ? OFFSET ?`)
     .bind(...binds, limit, offset)
     .all<ListingRow>();
 
+  const known = knownTotal(results.length, limit, offset);
+  if (known !== null) return { listings: results, total: known };
+  const totalRow = await db
+    .prepare(`SELECT COUNT(*) AS n FROM listings l ${where}`)
+    .bind(...binds)
+    .first<{ n: number }>();
   return { listings: results, total: totalRow?.n ?? 0 };
+}
+
+/**
+ * The match count a page already proves without a `COUNT(*)`: a short page that holds rows,
+ * or an empty first page, ends the result set. A full page, or an empty page past the start,
+ * leaves the count unknown (null), and only then is the count worth its scan of every match.
+ */
+export function knownTotal(returned: number, limit: number, offset: number): number | null {
+  if (returned >= limit) return null;
+  if (returned === 0 && offset > 0) return null;
+  return offset + returned;
 }
 
 export async function getListing(db: D1Database, id: number): Promise<ListingRow | null> {
