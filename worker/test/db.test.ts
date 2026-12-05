@@ -102,3 +102,13 @@ describe("knownTotal", () => {
     expect(knownTotal(0, 50, 300)).toBeNull();
   });
 });
+
+describe("missing", () => {
+  it("queues the listings an enrichment pass still has to fill", () => {
+    expect(buildListingsWhere({ country: "dk", missing: "shore" }).where).toBe(
+      "WHERE l.country = ? AND l.shore IS NULL AND l.lat IS NOT NULL AND l.lon IS NOT NULL",
+    );
+    expect(buildListingsWhere({ missing: "year" }).where).toBe("WHERE l.year_built IS NULL");
+    expect(buildListingsWhere({ missing: "colour" }).where).toBe("");
+  });
+});

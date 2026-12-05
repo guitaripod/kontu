@@ -69,7 +69,7 @@ api.get("/listings", async (c) => {
     price_per_m2: l.price_per_m2 ?? derivePpm2(l.price_eur, l.living_area_m2),
     fairness: computeFairness(medians, l.country, l.municipality, l.price_eur, ppm2Medians, l.living_area_m2),
   }));
-  return c.json({ listings: enriched, total });
+  return c.json(total === null ? { listings: enriched } : { listings: enriched, total });
 });
 
 api.get("/listings/:id", async (c) => {
@@ -584,10 +584,12 @@ function parseListingsFilter(
     exclude: (queries("exclude") ?? []).filter((s) => s !== ""),
     price_dropped: q("price_dropped") === "1" || q("price_dropped") === "true",
     text: str("text"),
+    missing: str("missing"),
     sort: str("sort"),
     order,
     limit: num("limit"),
     offset: num("offset"),
+    count: q("count") === "none" ? false : undefined,
   };
 }
 

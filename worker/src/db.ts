@@ -151,10 +151,12 @@ export interface ListingsFilter {
   exclude?: string[];
   price_dropped?: boolean;
   text?: string;
+  missing?: string;
   sort?: string;
   order?: "asc" | "desc";
   limit?: number;
   offset?: number;
+  count?: boolean;
 }
 
 const SORTABLE: Record<string, string> = {
@@ -255,6 +257,11 @@ export function buildListingsWhere(f: ListingsFilter): BuiltQuery {
     const like = `%${kw}%`;
     binds.push(like, like);
   }
+  if (f.missing === "shore") {
+    clauses.push("l.shore IS NULL AND l.lat IS NOT NULL AND l.lon IS NOT NULL");
+  } else if (f.missing === "year") {
+    clauses.push("l.year_built IS NULL");
+  }
   if (f.price_dropped) {
     clauses.push(
       "EXISTS (SELECT 1 FROM listing_events e WHERE e.listing_id = l.id AND e.kind = 'price_change' " +
@@ -265,24 +272,97 @@ export function buildListingsWhere(f: ListingsFilter): BuiltQuery {
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", binds };
 }
 
+/** The sort a filter asks for, price when it names none or one that is not sortable. */
+function sortKey(f: ListingsFilter): string {
+  return SORTABLE[f.sort ?? "price"] ? (f.sort ?? "price") : "price";
+}
+
 /**
  * Orders listings with unknown values last. A price filter already rules out unknown prices, so a
  * price sort under one drops the null test and walks the (country, price_eur) index page by page
- * instead of sorting every listing of the country on each call.
+ * instead of sorting every listing of the country on each call. Days on market is first_seen
+ * backwards, never unknown, so it walks the first_seen end of an index too.
  */
 function orderClause(f: ListingsFilter): string {
-  const key = SORTABLE[f.sort ?? "price"] ? (f.sort ?? "price") : "price";
+  const key = sortKey(f);
   const col = SORTABLE[key];
   const dir = f.order === "desc" ? "DESC" : "ASC";
   if (key === "price" && (f.price_min != null || f.price_max != null)) {
     return `ORDER BY ${col} ${dir}, l.id ASC`;
   }
+  if (key === "dom") {
+    return `ORDER BY l.first_seen ${dir === "ASC" ? "DESC" : "ASC"}, l.id ASC`;
+  }
   return `ORDER BY (${col}) IS NULL, (${col}) ${dir}, l.id ASC`;
+}
+
+/** Whether a page sorts by price with unknown prices possible, which `walkPrices` serves from the index. */
+function walksPrices(f: ListingsFilter): boolean {
+  return sortKey(f) === "price" && f.price_min == null && f.price_max == null;
+}
+
+/** `where` narrowed by one more condition. */
+function narrowed(where: string, condition: string): string {
+  return where ? `${where} AND ${condition}` : `WHERE ${condition}`;
+}
+
+const LISTINGS_FROM = "FROM listings l LEFT JOIN listing_scores sc ON sc.listing_id = l.id";
+
+async function listingsPage(
+  db: D1Database,
+  where: string,
+  binds: unknown[],
+  order: string,
+  limit: number,
+  offset: number,
+): Promise<ListingRow[]> {
+  const { results } = await db
+    .prepare(`SELECT l.* ${LISTINGS_FROM} ${where} ${order} LIMIT ? OFFSET ?`)
+    .bind(...binds, limit, offset)
+    .all<ListingRow>();
+  return results;
+}
+
+async function countListings(db: D1Database, where: string, binds: unknown[]): Promise<number> {
+  const row = await db.prepare(`SELECT COUNT(*) AS n FROM listings l ${where}`).bind(...binds).first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/**
+ * A price-sorted page with unknown prices last, in two index walks instead of one sort of every
+ * matching listing: the priced listings in price order, then, once they run out inside the page,
+ * the unpriced ones by id. Where the unpriced run starts follows from the priced rows this page
+ * saw; only a page that begins past every priced listing counts them.
+ */
+async function walkPrices(
+  db: D1Database,
+  f: ListingsFilter,
+  where: string,
+  binds: unknown[],
+  limit: number,
+  offset: number,
+): Promise<ListingRow[]> {
+  const dir = f.order === "desc" ? "DESC" : "ASC";
+  const pricedWhere = narrowed(where, "l.price_eur IS NOT NULL");
+  const priced = await listingsPage(db, pricedWhere, binds, `ORDER BY l.price_eur ${dir}, l.id ASC`, limit, offset);
+  if (priced.length === limit) return priced;
+  const pricedCount =
+    priced.length > 0 || offset === 0 ? offset + priced.length : await countListings(db, pricedWhere, binds);
+  const unpriced = await listingsPage(
+    db,
+    narrowed(where, "l.price_eur IS NULL"),
+    binds,
+    "ORDER BY l.id ASC",
+    limit - priced.length,
+    Math.max(0, offset - pricedCount),
+  );
+  return [...priced, ...unpriced];
 }
 
 export interface ListingsPage {
   listings: ListingRow[];
-  total: number;
+  /** Every match, or null when the caller asked for no count. */
+  total: number | null;
 }
 
 export async function queryListings(db: D1Database, f: ListingsFilter): Promise<ListingsPage> {
@@ -290,19 +370,14 @@ export async function queryListings(db: D1Database, f: ListingsFilter): Promise<
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 500);
   const offset = Math.max(f.offset ?? 0, 0);
 
-  const base = `FROM listings l LEFT JOIN listing_scores sc ON sc.listing_id = l.id ${where}`;
-  const { results } = await db
-    .prepare(`SELECT l.* ${base} ${orderClause(f)} LIMIT ? OFFSET ?`)
-    .bind(...binds, limit, offset)
-    .all<ListingRow>();
+  const results = walksPrices(f)
+    ? await walkPrices(db, f, where, binds, limit, offset)
+    : await listingsPage(db, where, binds, orderClause(f), limit, offset);
 
+  if (f.count === false) return { listings: results, total: null };
   const known = knownTotal(results.length, limit, offset);
   if (known !== null) return { listings: results, total: known };
-  const totalRow = await db
-    .prepare(`SELECT COUNT(*) AS n FROM listings l ${where}`)
-    .bind(...binds)
-    .first<{ n: number }>();
-  return { listings: results, total: totalRow?.n ?? 0 };
+  return { listings: results, total: await countListings(db, where, binds) };
 }
 
 /**
