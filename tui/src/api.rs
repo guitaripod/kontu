@@ -89,6 +89,8 @@ impl KontuClient {
         Ok(resp.status().is_success())
     }
 
+    /// One page of listings. `counted` asks the Worker for every match's count as `total`, which
+    /// costs a pass over the matches; a caller that never shows the total leaves it at 0.
     pub async fn list_listings(
         &self,
         filter: &FilterState,
@@ -96,12 +98,16 @@ impl KontuClient {
         descending: bool,
         limit: u32,
         offset: u32,
+        counted: bool,
     ) -> Result<ListingsPage> {
         let mut q = filter.to_query_pairs();
         q.push(("sort".into(), sort.as_param().into()));
         q.push(("order".into(), if descending { "desc" } else { "asc" }.into()));
         q.push(("limit".into(), limit.to_string()));
         q.push(("offset".into(), offset.to_string()));
+        if !counted {
+            q.push(("count".into(), "none".into()));
+        }
         self.get_json("/api/listings", &q).await
     }
 

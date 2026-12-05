@@ -618,7 +618,7 @@ pub async fn run(command: Command, client: &KontuClient, json: bool) -> Result<(
             let page = if matches!(sort, SortColumn::RiskScore) {
                 risk_sorted_page(client, &filter, desc, limit).await?
             } else {
-                client.list_listings(&filter, sort, desc, limit, 0).await?
+                client.list_listings(&filter, sort, desc, limit, 0, true).await?
             };
             if json {
                 emit(&page)?;
@@ -738,7 +738,7 @@ pub async fn run(command: Command, client: &KontuClient, json: bool) -> Result<(
             let healthy = client.health().await?;
             let defaults = client.cost_defaults().await.map(|_| true).unwrap_or(false);
             let listings = client
-                .list_listings(&FilterState::default(), SortColumn::Price, false, 1, 0)
+                .list_listings(&FilterState::default(), SortColumn::Price, false, 1, 0, true)
                 .await
                 .map(|p| p.total)
                 .unwrap_or(-1);
@@ -1117,7 +1117,7 @@ async fn fetch_spec_listings(client: &KontuClient, spec: &Spec, scan: usize) -> 
             f.country = c.clone();
             f.municipality = m.clone();
             f.property_type = None;
-            let page = client.list_listings(&f, SortColumn::Price, false, scan as u32, 0).await?;
+            let page = client.list_listings(&f, SortColumn::Price, false, scan as u32, 0, false).await?;
             for l in page.listings {
                 if seen.insert(l.id) {
                     all.push(l);
@@ -1360,7 +1360,7 @@ async fn risk_sorted_page(
 ) -> anyhow::Result<ListingsPage> {
     const RISK_CANDIDATES: u32 = 1000;
     let mut page = client
-        .list_listings(filter, SortColumn::Price, false, RISK_CANDIDATES, 0)
+        .list_listings(filter, SortColumn::Price, false, RISK_CANDIDATES, 0, true)
         .await?;
     page.listings.sort_by_key(|l| {
         // "ei_rantaa" contains "ranta", so match the actual waterfront kinds.
