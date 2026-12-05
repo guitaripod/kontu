@@ -88,7 +88,7 @@ def shore_of(lat, lon):
 
 lanes = {}
 for ctry in COUNTRIES:
-    data = api_get(f"/api/listings?country={ctry}&limit=400")
+    data = api_get(f"/api/listings?country={ctry}&missing=shore&sort=dom&count=none&limit=200")
     rows = [l for l in data.get("listings", [])
             if l.get("lat") is not None and l.get("lon") is not None and not l.get("shore")]
     # Freshest within a country first, so a brand-new ingest is classified before its tail.

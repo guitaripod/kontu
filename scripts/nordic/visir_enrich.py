@@ -74,9 +74,9 @@ def detail(url):
 DWELLINGS = {"detached_house", "detached", "apartment", "cottage", "semi_detached", "terraced_house", "leisure"}
 # visir rate-limits rapid sequential detail fetches from a residential IP (responses
 # slow to the curl timeout), so pace gently and cap per run — the daily radar drains
-# the rest over a few days, like the shore pass. Newest first via the API's default order.
+# the rest over a few days, like the shore pass. Newest first via sort=dom.
 CAP = 40
-data = api_get("/api/listings?country=IS&limit=400")
+data = api_get("/api/listings?country=IS&missing=year&sort=dom&count=none&limit=400")
 pending = [
     l for l in data.get("listings", [])
     if l.get("year_built") is None and l.get("url") and l.get("property_type") in DWELLINGS
