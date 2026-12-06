@@ -6,9 +6,8 @@
 # matches first). Denmark is auto-crawled by the Worker cron (open API), and the
 # Worker cron also runs geometric shore detection — this script covers the rest.
 #
-# It also drives the Worker's open-API crawl (DK Boligsiden, IS visir) in seven
-# crawl rounds, a week of what the old daily Cron Trigger did, then refreshes the
-# Nordic self-benchmark once.
+# The Worker's Sunday-morning Cron rounds crawl the open-API portals (DK Boligsiden,
+# IS visir) before this runs; it refreshes the Nordic self-benchmark once.
 #
 # Schedule it with the weekly systemd-user timer in scripts/nordic/ (the residential
 # machine must do the polling: the Worker's datacenter IP is bot-blocked by
@@ -23,13 +22,7 @@ log() { echo "[radar $(date -Is)] $*"; }
 # manual deep backfill if ever needed.
 SERVER=$(python3 -c 'import tomllib,os;print(tomllib.load(open(os.path.expanduser("~/.config/kontu/config.toml"),"rb"))["server_url"])')
 TOKEN=$(python3 -c 'import tomllib,os;print(tomllib.load(open(os.path.expanduser("~/.config/kontu/config.toml"),"rb"))["api_token"])')
-api_post() { curl -s -m 120 -X POST -H "Authorization: Bearer $TOKEN" "$SERVER$1"; }
-
-log "crawling Denmark + Iceland (Worker, 7 rounds) ..."
-for round in 1 2 3 4 5 6 7; do
-  log "  round $round: $(api_post /api/crawl-round)"
-  sleep 20
-done
+api_post() { curl -s -m 60 -X POST -H "Authorization: Bearer $TOKEN" "$SERVER$1"; }
 
 log "ingesting Sweden (Booli) ..."
 python3 scripts/nordic/booli.py 2>&1 | tail -3 || log "SE ingest had errors (continuing)"

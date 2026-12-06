@@ -151,7 +151,7 @@ api.post("/publish/:id/reenrich", async (c) => {
 api.post("/enrich-shores", async (c) => {
   // Bounded per call (each probe is a paced Overpass request — keep within the Worker
   // request budget). Most recent listings first, so a fresh cross-Nordic ingest is
-  // classified before the long tail; call repeatedly / let the weekly crawl rounds finish.
+  // classified before the long tail; call repeatedly / let the Sunday crawl rounds finish.
   const limit = Math.min(40, Math.max(1, Number(c.req.query("limit") ?? 40)));
   const enriched = await enrichShoreBatch(c.env.DB, limit);
   return c.json({ ok: true, enriched });
@@ -208,7 +208,7 @@ api.post("/backfill-photos", async (c) => {
 
 /// Recompute the non-FI self-benchmark (median asking price per country+municipality)
 /// from current listings, so the cross-Nordic value lane has an area signal; the weekly
-/// radar calls it once after its crawl rounds. Token-guarded.
+/// radar calls it once after the Sunday crawl rounds. Token-guarded.
 api.post("/refresh-nordic-stats", async (c) => {
   const written = await refreshNordicMarketStats(c.env.DB);
   return c.json({ ok: true, benchmarks: written });

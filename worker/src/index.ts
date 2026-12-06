@@ -162,41 +162,37 @@ async function readThroughPhoto(env: Env, key: string): Promise<R2ObjectBody | n
   }
 }
 
+app.route("/api", api);
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(crawlRound(env));
+  },
+} satisfies ExportedHandler<Env>;
+
 /**
  * One crawl round of the open-API portals (DK Boligsiden, IS visir): three crawl pages,
  * eight location dossiers and 25 shore probes, sized to stay inside one invocation's
- * subrequest cap. The weekly radar on the residential machine calls it seven times in a
- * row, replacing the daily Cron Trigger so the database sees one burst a week.
+ * subrequest cap. The Cron Trigger fires it hourly on Sunday mornings only, seven rounds
+ * before the weekly radar, so the database sees one burst a week; the radar refreshes
+ * the Nordic self-benchmark once afterwards.
  */
-app.post("/api/crawl-round", async (c) => {
-  const env = c.env;
-  let ticks = 0;
+async function crawlRound(env: Env): Promise<void> {
   for (let i = 0; i < 3; i++) {
     try {
       const r = await crawlTick(env.DB, env.PHOTOS);
       if (!r.source) break;
-      ticks++;
     } catch (err) {
       console.warn("crawl tick failed", String(err));
       break;
     }
   }
-  const enriched = await enrichBatch(env.DB, 8).catch((err) => {
-    console.warn("enrichment failed", String(err));
-    return null;
-  });
-  const shores = await enrichShoreBatch(env.DB, 25).catch((err) => {
-    console.warn("shore enrichment failed", String(err));
-    return null;
-  });
+  await enrichBatch(env.DB, 8).catch((err) => console.warn("enrichment failed", String(err)));
+  await enrichShoreBatch(env.DB, 25).catch((err) => console.warn("shore enrichment failed", String(err)));
   try {
     if (await marketIsStale(env.DB)) await refreshMarketStats(env.DB);
   } catch (err) {
     console.warn("market refresh failed", String(err));
   }
-  return c.json({ ok: true, ticks, enriched, shores });
-});
-
-app.route("/api", api);
-
-export default app;
+}

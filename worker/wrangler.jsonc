@@ -17,6 +17,6 @@
     { "binding": "PHOTOS", "bucket_name": "kontu-photos" }
   ],
   "triggers": {
-    "crons": []
+    "crons": ["17 2-8 * * 0"]
   }
 }
