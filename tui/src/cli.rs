@@ -965,16 +965,17 @@ async fn watch_run(a: WatchRunArgs, client: &KontuClient, json: bool) -> Result<
     };
     // Drop listings the pull hasn't seen for a while — almost always sold/delisted
     // (the DB never marks status, so staleness is the only signal). The window is
-    // country-aware: Finland is re-pulled reliably every cycle from Oikotie/Etuovi, so
-    // 3 missed days means gone; the other Nordic portals are bot-gated and only polled
-    // once daily from the residential IP, so a transient block (a single empty Booli
-    // response) must NOT wipe a whole country's stock — give them a fortnight's grace.
+    // country-aware: Finland is re-pulled every weekly cycle from Oikotie/Etuovi, so a
+    // listing missing from the pull is gone, but the window spans nine days so one failed
+    // pull can't drop all of Finland; the other Nordic portals are bot-gated and only
+    // polled from the residential IP, so a transient block (a single empty Booli
+    // response) must NOT wipe a whole country's stock — give them three weeks' grace.
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    const FI_WINDOW_SECS: i64 = 3 * 24 * 3600;
-    const NORDIC_WINDOW_SECS: i64 = 14 * 24 * 3600;
+    const FI_WINDOW_SECS: i64 = 9 * 24 * 3600;
+    const NORDIC_WINDOW_SECS: i64 = 21 * 24 * 3600;
     let mut live: Vec<_> = listings
         .into_iter()
         .filter(|l| {

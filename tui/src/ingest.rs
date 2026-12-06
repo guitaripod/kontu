@@ -294,6 +294,33 @@ async fn resolve_location(http: &Client, s: &Session, query: &str) -> Result<(i6
     Ok((id, ctype, name))
 }
 
+/// One page of Oikotie cards, retried three times with a growing pause: a weekly run
+/// that loses one page to a throttled or non-JSON answer would otherwise leave Finland
+/// unrefreshed for a whole week.
+async fn cards_page(http: &Client, s: &Session, q: &[(String, String)]) -> Result<Value> {
+    let mut attempt = 0u64;
+    loop {
+        attempt += 1;
+        let result = async {
+            with_tokens(http.get("https://asunnot.oikotie.fi/api/cards").query(q), s)
+                .send()
+                .await
+                .context("oikotie cards request")?
+                .error_for_status()
+                .context("oikotie cards status")?
+                .json::<Value>()
+                .await
+                .context("decoding oikotie cards response")
+        }
+        .await;
+        match result {
+            Ok(v) => return Ok(v),
+            Err(e) if attempt >= 4 => return Err(e),
+            Err(_) => tokio::time::sleep(Duration::from_secs(5 * attempt)).await,
+        }
+    }
+}
+
 async fn fetch_cards(
     http: &Client,
     s: &Session,
@@ -325,16 +352,7 @@ async fn fetch_cards(
         if let Some(pm) = price_max {
             q.push(("price[max]".into(), pm.to_string()));
         }
-        let resp: Value = with_tokens(
-            http.get("https://asunnot.oikotie.fi/api/cards").query(&q),
-            s,
-        )
-        .send()
-        .await
-        .context("oikotie cards request")?
-        .json()
-        .await
-        .context("decoding oikotie cards response")?;
+        let resp = cards_page(http, s, &q).await?;
 
         let found = resp.get("found").and_then(Value::as_i64).unwrap_or(0);
         let batch = resp
