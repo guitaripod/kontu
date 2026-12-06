@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
-"""Ingest cheap Norwegian houses from FINN.no (server-rendered HTML cards) -> Worker."""
-import re, json, os, subprocess, time, random, tomllib
-cfg = tomllib.load(open(os.path.expanduser("~/.config/kontu/config.toml"), "rb"))
-SERVER, TOKEN = cfg["server_url"], cfg["api_token"]
+"""Ingest cheap Norwegian houses from FINN.no (server-rendered HTML cards) -> Worker.
+
+The search asks FINN for price_to up front and walks every page, so the weekly sweep
+refreshes the whole budget stock. Each ad's detail page (coords, build year, tenure, plot)
+is fetched once (at most DETAIL_BUDGET new ones a run) and cached in
+~/.local/state/kontu/finn_details.json, so later weeks send
+the same enriched record and the Worker's unchanged-listing path writes one row."""
+import re, json, os, subprocess, time, random
+from kontu_api import UA, budget_eur, post_listings
+BUDGET_EUR=budget_eur()
 FX = 11.2  # NOK per EUR
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 PTYPE = [("enebolig","detached"),("tomannsbolig","semi"),("vertikaldelt","semi"),("rekkehus","terraced"),
          ("leilighet","apartment"),("gårdsbruk","farm"),("småbruk","farm"),("hytte","leisure"),
          ("fritidsbolig","leisure"),("fritidstomt","plot"),("tomt","plot")]
+VOLATILE=re.compile(r"(Visning|Nyhet|Ny pris|Solgt)[^∙]*?(kl\.\s*\d{1,2}[:.]\d{2}|∙|$)")
+MAX_PAGES=40
+DETAIL_BUDGET=300
+STATE=os.path.expanduser("~/.local/state/kontu/finn_details.json")
 def ptype(text):
     t=text.lower()
     for k,v in PTYPE:
@@ -32,10 +41,11 @@ def parse(html):
         ma=re.search(r'(\d+)\s*m²', text)
         mp=re.search(r'(\d[\d  ]{4,})\s*kr', text)
         if not mp: continue
+        mh=re.search(r'href="(/realestate/[a-z]+/ad\.html\?finnkode=\d+)"', block)
         mimg=re.search(r'https://images\.finncdn\.no/dynamic/[^"\\ ]+\.(?:jpg|jpeg|png|webp)', block)
         price_nok=int(re.sub(r'[\s ]','',mp.group(1)))
         price_eur=round(price_nok/FX)
-        if price_eur>100000 or price_eur<2000: continue
+        if price_eur>BUDGET_EUR or price_eur<2000: continue
         mb=re.search(r'(\d+)\s*soverom', text)
         # place = token sequence right before the m²/price; use heading's last place-ish word
         place=None
@@ -43,27 +53,28 @@ def parse(html):
         if mpl: place=mpl.group(1).strip().split()[-1]
         out.append({
             "portal":"finn","portal_listing_id":fk,
-            "url":f"https://www.finn.no/realestate/leisuresale/ad.html?finnkode={fk}","country":"NO",
+            "url":"https://www.finn.no"+mh.group(1) if mh else f"https://www.finn.no/realestate/leisuresale/ad.html?finnkode={fk}","country":"NO",
             "property_type":ptype(text),"holding_form":tenure(text),
             "municipality":place,"price_eur":price_eur,
             "living_area_m2":int(ma.group(1)) if ma else None,
             "room_count":(int(mb.group(1))+1) if mb else None,
-            "raw_json":text[:1500],
+            "raw_json":VOLATILE.sub("",text)[:1500],
             "photo_urls":[mimg.group(0)] if mimg else [],
         })
     return out
 cheap=[]
 for vert in ("leisuresale","homes"):
-    for page in range(1,5):  # radar-light
-        html=fetch(f"https://www.finn.no/realestate/{vert}/search.html?page={page}")
+    pages=0
+    for page in range(1,MAX_PAGES+1):
+        html=fetch(f"https://www.finn.no/realestate/{vert}/search.html?price_to={int(BUDGET_EUR*FX)}&page={page}")
         rows=parse(html)
-        c=[r for r in rows if r["property_type"] not in ("plot",None)]
-        cheap+=c
-        print(f"  {vert} p{page}: {len(rows)} cards parsed, {len(c)} cheap houses")
         if not rows: break
-        time.sleep(1.5+random.random())
+        pages=page
+        cheap+=[r for r in rows if r["property_type"] not in ("plot",None)]
+        time.sleep(2.0+random.random())
+    print(f"  {vert}: {pages} pages under {int(BUDGET_EUR*FX)} NOK")
 seen={r["portal_listing_id"]:r for r in cheap}; cheap=list(seen.values())
-print(f"\nNO cheap (<=100k EUR) houses: {len(cheap)}")
+print(f"NO houses under {BUDGET_EUR} EUR: {len(cheap)}")
 
 # FINN search cards carry almost nothing structured; the per-ad detail page has the
 # coordinates (in the static-map URL lat=..&lon=..) AND the build year, tenure and plot
@@ -85,18 +96,23 @@ def detail_fields(url):
     mt=re.search(r'Tomteareal\b.{0,40}?\((eiet|festet)\)', text)
     if mt: out["plot_ownership"]="vuokra" if mt.group(1)=="festet" else "oma"
     return out
-got=0
+try:
+    known=json.load(open(STATE))
+except (OSError, ValueError):
+    known={}
+fetched=0
 for r in cheap:
-    f=detail_fields(r["url"])
-    if f.get("lat") is not None: got+=1
+    fk=r["portal_listing_id"]
+    if fk not in known and fetched<DETAIL_BUDGET:
+        f=detail_fields(r["url"])
+        fetched+=1
+        if f.get("lat") is not None: known[fk]=f
+        time.sleep(1.0+random.random())
     for k in ("lat","lon","year_built","holding_form","plot_ownership"):
-        if f.get(k) is not None: r[k]=f[k]
-    time.sleep(1.0+random.random())
-print(f"  enriched {got}/{len(cheap)} from detail pages (coords/year/tenure/plot)")
-def post(ls):
-    json.dump({"listings":ls},open("/tmp/finn_post.json","w"))
-    return subprocess.run(["curl","-s","-m","60","-X","POST","-H",f"Authorization: Bearer {TOKEN}",
-        "-H","Content-Type: application/json","-H",f"User-Agent: {UA}",
-        "--data-binary","@/tmp/finn_post.json",f"{SERVER}/api/import-normalized"],
-        capture_output=True,text=True,timeout=70).stdout
-for i in range(0,len(cheap),50): print("  POST:", post(cheap[i:i+50]))
+        if known.get(fk,{}).get(k) is not None: r[k]=known[fk][k]
+live={r["portal_listing_id"] for r in cheap}
+known={k:v for k,v in known.items() if k in live}
+os.makedirs(os.path.dirname(STATE),exist_ok=True)
+json.dump(known,open(STATE,"w"))
+print(f"  detail pages: {fetched} fetched this run, {sum(r['portal_listing_id'] in known for r in cheap)}/{len(cheap)} enriched")
+print("  upload:", json.dumps(post_listings(cheap)))
