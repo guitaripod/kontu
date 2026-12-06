@@ -717,9 +717,23 @@ export async function listingHash(n: NormalizedListing): Promise<string> {
 }
 
 /**
+ * Moves last_seen on a listing already stored with identical data, the one-row write a
+ * weekly re-sweep costs. A new or changed listing is left untouched and reported false,
+ * so an import past its write budget can keep known listings fresh and defer the rest.
+ */
+export async function touchIfUnchanged(db: D1Database, n: NormalizedListing): Promise<boolean> {
+  const hash = await listingHash(n);
+  const res = await db
+    .prepare("UPDATE listings SET last_seen = ? WHERE portal = ? AND portal_listing_id = ? AND content_hash = ? AND property_id IS NOT NULL")
+    .bind(now(), n.portal, n.portal_listing_id, hash)
+    .run();
+  return res.meta.changes > 0;
+}
+
+/**
  * Insert or update one listing, linking to its property, returning diff metadata. A
  * listing seen again with identical data writes one row (last_seen) instead of
- * rewriting every column and all fourteen listings indexes.
+ * rewriting every column and every listings index.
  */
 export async function upsertListing(db: D1Database, n: NormalizedListing): Promise<UpsertResult> {
   const ts = now();

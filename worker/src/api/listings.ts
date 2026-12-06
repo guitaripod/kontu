@@ -29,6 +29,7 @@ import {
   setTags,
   updateSavedSearch,
   upsertListing,
+  touchIfUnchanged,
   recordDiffEvents,
   recordPhoto,
   isPhotoSeen,
@@ -40,6 +41,7 @@ import {
   type ListingsFilter,
 } from "../db";
 import { bugPressure } from "../geo";
+import { meteredDb, type WriteMeter } from "../writemeter";
 import { coverUrlsFromRaw, crawlTick } from "../crawl";
 import { enrichBatch, enrichShoreBatch } from "../geo";
 import {
@@ -394,10 +396,14 @@ api.post("/import", async (c) => {
  * carrying `photo_urls: string[]`.
  */
 api.post("/import-normalized", async (c) => {
-  const body = await c.req.json<{ listings?: unknown[] }>().catch(() => null);
+  const body = await c.req.json<{ listings?: unknown[]; touch_only?: boolean }>().catch(() => null);
   const items = Array.isArray(body?.listings) ? body!.listings : [];
+  const touchOnly = body?.touch_only === true;
+  const meter: WriteMeter = { rows: 0 };
+  const db = meteredDb(c.env.DB, meter);
   let inserted = 0;
   let updated = 0;
+  let deferred = 0;
   let skipped = 0;
   for (const raw of items) {
     try {
@@ -411,18 +417,23 @@ api.post("/import-normalized", async (c) => {
         skipped++;
         continue;
       }
-      const res = await upsertListing(c.env.DB, n);
-      await recordDiffEvents(c.env.DB, res);
+      if (touchOnly) {
+        if (await touchIfUnchanged(db, n)) updated++;
+        else deferred++;
+        continue;
+      }
+      const res = await upsertListing(db, n);
+      await recordDiffEvents(db, res);
       if (res.inserted) inserted++;
       else updated++;
       if (Array.isArray(rec.photo_urls)) {
-        await recordCoverPhoto(c.env.DB, res.listingId, rec.photo_urls as string[]);
+        await recordCoverPhoto(db, res.listingId, rec.photo_urls as string[]);
       }
     } catch {
       skipped++;
     }
   }
-  return c.json({ received: items.length, inserted, updated, skipped });
+  return c.json({ received: items.length, inserted, updated, deferred, skipped, rows_written: meter.rows });
 });
 
 /**
