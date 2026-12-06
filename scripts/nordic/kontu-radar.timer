@@ -2,10 +2,10 @@
 Description=kontu cross-Nordic radar schedule
 
 [Timer]
-# Once a day, midday, with up to 45 min of jitter — relaxed and the most human-looking
-# pace for the bot-gated portals (Booli/Finn). Matches are rare and there's no hurry;
-# a once-daily visit catches new listings within a day and looks like a person browsing.
-OnCalendar=*-*-* 12:00:00
+# Once a week, Sunday midday, with up to 45 min of jitter. Matches are rare (none in
+# half a year), so a weekly cycle loses nothing that matters and keeps the shared
+# Cloudflare account's daily D1 and KV budgets for the apps.
+OnCalendar=Sun *-*-* 12:00:00
 RandomizedDelaySec=2700
 Persistent=true
 

@@ -15,7 +15,7 @@ capped fastighetsavgift and risk-flagged for `enstegstätad fasad`, a Finnish on
 with varainsiirtovero + kiinteistövero and `valesokkeli`, etc. Filter with
 `--country SE` on `list`, or `kontu spec set --country SE --country NO` (repeatable;
 none = all Nordic). The per-country verified facts live in `docs/expansion/<c>.md`.
-The Worker's daily crawl is still Finland-only by default; SE/NO/DK/IS portal
+The Worker's weekly crawl rounds cover the open APIs (DK, IS); SE/NO/DK/IS portal
 adapters (Booli, Finn.no, Boligsiden, fasteignir.visir.is) exist but need a pull
 from a residential IP in-country to verify their drifting params live.
 

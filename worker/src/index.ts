@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { api } from "./api/listings";
 import { crawlTick } from "./crawl";
 import { enrichBatch, enrichShoreBatch } from "./geo";
-import { marketIsStale, refreshMarketStats, refreshNordicMarketStats } from "./fairprice";
+import { marketIsStale, refreshMarketStats } from "./fairprice";
 import { getPhotoSourceByKey, getPublishedPage, listPublishedPages } from "./db";
 import { renderIndexPage, renderListingPage, type PublishedPayload } from "./page";
 
@@ -162,50 +162,41 @@ async function readThroughPhoto(env: Env, key: string): Promise<R2ObjectBody | n
   }
 }
 
-app.route("/api", api);
-
-export default {
-  fetch: app.fetch,
-  async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(runScheduled(env));
-  },
-} satisfies ExportedHandler<Env>;
-
-async function runScheduled(env: Env): Promise<void> {
-  // Drain a few crawl pages of the open-API portals (DK Boligsiden, IS visir) per run.
-  // Bounded: each tick fetches one page + up to MAX_PHOTOS_PER_TICK photos, and Cloudflare
-  // caps subrequests per invocation — 10 ticks × 24 photos blew that cap and wedged whole
-  // DK regions / IS postcodes in a permanent error state. 3 ticks keeps us well under while
-  // still draining in days; the cron runs daily so it catches up. Stops early when idle.
+/**
+ * One crawl round of the open-API portals (DK Boligsiden, IS visir): three crawl pages,
+ * eight location dossiers and 25 shore probes, sized to stay inside one invocation's
+ * subrequest cap. The weekly radar on the residential machine calls it seven times in a
+ * row, replacing the daily Cron Trigger so the database sees one burst a week.
+ */
+app.post("/api/crawl-round", async (c) => {
+  const env = c.env;
+  let ticks = 0;
   for (let i = 0; i < 3; i++) {
     try {
       const r = await crawlTick(env.DB, env.PHOTOS);
       if (!r.source) break;
+      ticks++;
     } catch (err) {
-      console.warn("scheduled crawl tick failed", String(err));
+      console.warn("crawl tick failed", String(err));
       break;
     }
   }
-  try {
-    await enrichBatch(env.DB, 8);
-  } catch (err) {
-    console.warn("scheduled enrichment failed", String(err));
-  }
-  try {
-    // Country-agnostic geometric shore detection (OSM) — the automated signal that
-    // lets a lakeside match anywhere in the Nordics be detected without a manual pass.
-    await enrichShoreBatch(env.DB, 25);
-  } catch (err) {
-    console.warn("scheduled shore enrichment failed", String(err));
-  }
+  const enriched = await enrichBatch(env.DB, 8).catch((err) => {
+    console.warn("enrichment failed", String(err));
+    return null;
+  });
+  const shores = await enrichShoreBatch(env.DB, 25).catch((err) => {
+    console.warn("shore enrichment failed", String(err));
+    return null;
+  });
   try {
     if (await marketIsStale(env.DB)) await refreshMarketStats(env.DB);
   } catch (err) {
-    console.warn("scheduled market refresh failed", String(err));
+    console.warn("market refresh failed", String(err));
   }
-  try {
-    await refreshNordicMarketStats(env.DB);
-  } catch (err) {
-    console.warn("scheduled nordic market refresh failed", String(err));
-  }
-}
+  return c.json({ ok: true, ticks, enriched, shores });
+});
+
+app.route("/api", api);
+
+export default app;

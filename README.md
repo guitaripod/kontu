@@ -39,7 +39,7 @@ the source CDN (nothing rehosted).
   comparison, an interactive total-cost-of-ownership model (live amortization + NPV
   as you adjust inputs), a buyer-risk score, inline photo previews, and "open in
   browser" to the source listing. The cost & risk engines run locally in Rust.
-- **`worker/`** — Cloudflare Worker. Pulls Etuovi + Oikotie on a Cron Trigger,
+- **`worker/`** — Cloudflare Worker. Crawls the open-API portals in weekly rounds,
   normalizes both into one parameter model, dedupes across portals, tracks price &
   status history, enriches by location (distance to water/services, broadband,
   flood), stores in D1 (+ R2 for photos), and serves the API the TUI consumes.
@@ -134,7 +134,7 @@ and risk models run locally in Rust. Connection comes from `~/.config/kontu/conf
 ## Real listings (residential-IP ingest)
 
 The portals (Oikotie/Etuovi) bot-block Cloudflare's datacenter IP, so the Worker's
-own Cron crawl can't pull live listings. Your machine's residential IP **isn't**
+own crawl rounds can't pull live listings. Your machine's residential IP **isn't**
 blocked — and the `kontu` CLI runs on your machine. So `kontu pull <municipality>`
 does the Oikotie token handshake + cards fetch locally, then pushes the raw cards to
 the Worker's token-guarded `/api/import` endpoint, which normalizes + dedupes + stores

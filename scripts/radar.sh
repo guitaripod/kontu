@@ -6,7 +6,11 @@
 # matches first). Denmark is auto-crawled by the Worker cron (open API), and the
 # Worker cron also runs geometric shore detection — this script covers the rest.
 #
-# Schedule it with the systemd-user timer in scripts/nordic/ (the residential
+# It also drives the Worker's open-API crawl (DK Boligsiden, IS visir) in seven
+# crawl rounds, a week of what the old daily Cron Trigger did, then refreshes the
+# Nordic self-benchmark once.
+#
+# Schedule it with the weekly systemd-user timer in scripts/nordic/ (the residential
 # machine must do the polling: the Worker's datacenter IP is bot-blocked by
 # Booli/Finn). Safe to re-run: ingestion upserts, the watch only alerts on NEW.
 set -uo pipefail
@@ -17,6 +21,16 @@ log() { echo "[radar $(date -Is)] $*"; }
 # APIs — Denmark (Boligsiden) and Iceland (visir) — are crawled by the Worker cron,
 # which also runs geometric shore detection. scripts/nordic/visir.py exists for a
 # manual deep backfill if ever needed.
+SERVER=$(python3 -c 'import tomllib,os;print(tomllib.load(open(os.path.expanduser("~/.config/kontu/config.toml"),"rb"))["server_url"])')
+TOKEN=$(python3 -c 'import tomllib,os;print(tomllib.load(open(os.path.expanduser("~/.config/kontu/config.toml"),"rb"))["api_token"])')
+api_post() { curl -s -m 120 -X POST -H "Authorization: Bearer $TOKEN" "$SERVER$1"; }
+
+log "crawling Denmark + Iceland (Worker, 7 rounds) ..."
+for round in 1 2 3 4 5 6 7; do
+  log "  round $round: $(api_post /api/crawl-round)"
+  sleep 20
+done
+
 log "ingesting Sweden (Booli) ..."
 python3 scripts/nordic/booli.py 2>&1 | tail -3 || log "SE ingest had errors (continuing)"
 log "ingesting Norway (Finn) ..."
@@ -31,6 +45,9 @@ python3 scripts/nordic/visir_enrich.py 2>&1 | tail -3 || log "IS enrichment had 
 
 log "detecting shores (Overpass, residential) ..."
 python3 scripts/nordic/shore.py 2>&1 | tail -3 || log "shore detection had errors (continuing)"
+
+log "refreshing the Nordic self-benchmark ..."
+log "  $(api_post /api/refresh-nordic-stats)"
 
 log "match + Telegram alerts + publish (incl. Finland pull) ..."
 kontu watch run
