@@ -7,7 +7,6 @@
  */
 import {
   advanceCrawlState,
-  ensureCrawlSource,
   getCrawlState,
   isPhotoSeen,
   listCrawlState,
@@ -35,12 +34,13 @@ const PORTAL_COUNTRY = {
   visir: "IS",
 } as const;
 
-const DEFAULT_SOURCES = [
-  "oikotie:omakotitalo:outokumpu",
-  "oikotie:omakotitalo:joensuu",
-  "etuovi:omakotitalo:outokumpu",
-  "etuovi:omakotitalo:liperi",
-] as const;
+/**
+ * Coarse price ceiling for the Worker's own crawl (Denmark). It sits above the spec's
+ * price_max, which the watch applies when matching; without it each municipality paged
+ * through every price band (274 pages for 21 municipalities) to keep about one listing in
+ * five.
+ */
+const CRAWL_PRICE_CEILING_EUR = 150_000;
 
 const MAX_PHOTOS_PER_TICK = 6;
 const PAGE_SIZE = 24;
@@ -56,15 +56,8 @@ export interface CrawlTickResult {
   state: CrawlStateRow[];
 }
 
-export async function ensureDefaultSources(db: D1Database): Promise<void> {
-  for (const s of DEFAULT_SOURCES) {
-    await ensureCrawlSource(db, s);
-  }
-}
-
 /** Run exactly one bounded crawl tick. Always resolves (never throws). */
 export async function crawlTick(db: D1Database, photos: R2Bucket): Promise<CrawlTickResult> {
-  await ensureDefaultSources(db);
   const picked = await pickNextSource(db);
   if (!picked) {
     return { source: null, fetched: 0, inserted: 0, updated: 0, photos: 0, ok: true, state: await listCrawlState(db) };
@@ -178,7 +171,12 @@ async function fetchPage(db: D1Database, parsed: ParsedSource, state: CrawlState
       return { listings: r.listings, found: r.found, ok: r.ok, error: r.error };
     }
     case "boligsiden": {
-      const r = await fetchBoligsidenPage(db, { municipalities: [parsed.location], addressTypes: [parsed.propertyType], page });
+      const r = await fetchBoligsidenPage(db, {
+        municipalities: [parsed.location],
+        addressTypes: [parsed.propertyType],
+        priceMaxEur: CRAWL_PRICE_CEILING_EUR,
+        page,
+      });
       return { listings: r.listings, found: r.found, ok: r.ok, error: r.error };
     }
     case "visir": {

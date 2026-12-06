@@ -25,6 +25,8 @@ export interface BoligsidenQuery {
   addressTypes?: string[];
   priceMin?: number;
   priceMax?: number;
+  /** Price ceiling in euros, converted to DKK at the peg; overrides `priceMax`. */
+  priceMaxEur?: number;
   areaMin?: number;
   areaMax?: number;
   /** `price` | `timeOnMarket` | `createdAt` | `date` | `random`. */
@@ -67,6 +69,7 @@ function buildUrl(cfg: Record<string, string>, q: BoligsidenQuery): string {
   }
   if (q.priceMin != null) params.set("priceMin", String(q.priceMin));
   if (q.priceMax != null) params.set("priceMax", String(q.priceMax));
+  if (q.priceMaxEur != null) params.set("priceMax", String(Math.round(q.priceMaxEur * DKK_PER_EUR)));
   if (q.areaMin != null) params.set("areaMin", String(q.areaMin));
   if (q.areaMax != null) params.set("areaMax", String(q.areaMax));
   params.set("sort", q.sort ?? cfg["default_sort"] ?? "createdAt");
