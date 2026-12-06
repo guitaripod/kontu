@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Ingest cheap Icelandic houses from fasteignir.visir.is (open JSON API) -> Worker."""
-import json, os, subprocess, time, tomllib
-cfg = tomllib.load(open(os.path.expanduser("~/.config/kontu/config.toml"), "rb"))
-SERVER, TOKEN = cfg["server_url"], cfg["api_token"]
+import json, subprocess, time
+from kontu_api import UA, budget_eur, post_listings
+BUDGET_EUR = budget_eur()
 FX = 144.0  # ISK per EUR
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 PTYPE = {"Einbýlishús": "detached", "Sumarhús": "leisure", "Sumarbústaður": "leisure",
          "Raðhús": "terraced", "Parhús": "semi", "Hæð": "apartment", "Fjölbýlishús": "apartment",
          "Jörð": "farm", "Lóð": "plot"}
@@ -29,7 +28,7 @@ for z in ZIPS:
         except: continue
         if price_isk <= 0: continue
         price_eur = round(price_isk / FX)
-        if price_eur > 100000: continue
+        if price_eur > BUDGET_EUR: continue
         cat = c.get("category")
         try: m2 = float(str(c.get("size","")).replace(",", "."))
         except: m2 = None
@@ -47,11 +46,5 @@ for z in ZIPS:
         })
     time.sleep(0.6)
 seen={r["portal_listing_id"]:r for r in cheap}; cheap=list(seen.values())
-print(f"IS cheap (<=100k EUR) houses: {len(cheap)}")
-def post(ls):
-    json.dump({"listings":ls}, open("/tmp/visir_post.json","w"))
-    return subprocess.run(["curl","-s","-m","60","-X","POST","-H",f"Authorization: Bearer {TOKEN}",
-        "-H","Content-Type: application/json","-H",f"User-Agent: {UA}",
-        "--data-binary","@/tmp/visir_post.json",f"{SERVER}/api/import-normalized"],
-        capture_output=True,text=True,timeout=70).stdout
-for i in range(0,len(cheap),50): print("  POST:", post(cheap[i:i+50]))
+print(f"IS houses under {BUDGET_EUR} EUR: {len(cheap)}")
+print("  upload:", json.dumps(post_listings(cheap)))
