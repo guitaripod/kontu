@@ -11,9 +11,43 @@ const STATFIN_META_URL = "https://pxdata.stat.fi/PXWeb/api/v1/fi/StatFin/ashi/13
 const MML_INDICATOR_URL =
   "https://khr.maanmittauslaitos.fi/tilastopalvelu/rest/1.1/categories/Kunta/indicators/2313/data";
 const FETCH_TIMEOUT_MS = 8000;
-const MARKET_STALE_SECONDS = 24 * 60 * 60;
+const MARKET_STALE_SECONDS = 30 * 24 * 60 * 60;
+const MEDIANS_TTL_MS = 10 * 60 * 1000;
 const MML_MIN_ROWS = 10;
 const UPSERT_BATCH = 50;
+
+/**
+ * Upsert tail for one benchmark row. MML medians always refresh fetched_at (it gates the
+ * monthly refetch); the self-benchmark adds a WHERE so an unchanged median writes nothing.
+ */
+const MARKET_UPSERT_CONFLICT =
+  "ON CONFLICT(country, area_kind, area_code, metric, property_kind, period, source) DO UPDATE SET value = excluded.value, ";
+
+const mediansCache = new Map<string, { at: number; medians: Map<string, number> }>();
+
+/**
+ * Latest benchmark per `country|area` for one metric, held in the isolate for ten
+ * minutes: every listings response needs both maps, and a watch cycle asks dozens of
+ * times in a row while the table changes at most weekly.
+ */
+async function cachedMedians(db: D1Database, metric: string): Promise<Map<string, number>> {
+  const hit = mediansCache.get(metric);
+  if (hit && Date.now() - hit.at < MEDIANS_TTL_MS) return hit.medians;
+  const medians = new Map<string, number>();
+  const { results } = await db
+    .prepare(
+      "SELECT country, area_code, value FROM market_stats m WHERE metric = ? " +
+        "AND period = (SELECT MAX(period) FROM market_stats WHERE metric = ? " +
+        "AND country = m.country AND area_code = m.area_code)",
+    )
+    .bind(metric, metric)
+    .all<{ country: string; area_code: string; value: number }>();
+  for (const r of results) {
+    if (r.value != null) medians.set(`${r.country}|${r.area_code}`, r.value);
+  }
+  mediansCache.set(metric, { at: Date.now(), medians });
+  return medians;
+}
 
 interface StatFinMeta {
   variables?: Array<{ code?: string; values?: unknown[]; valueTexts?: unknown[] }>;
@@ -89,9 +123,11 @@ export async function refreshMarketStats(db: D1Database): Promise<number> {
       statements.push(
         db
           .prepare(
-            "INSERT OR REPLACE INTO market_stats " +
+            "INSERT INTO market_stats " +
               "(country, area_kind, area_code, metric, property_kind, period, value, source, fetched_at) " +
-              "VALUES ('FI', 'municipality', ?, 'median_total_eur', 'okt_kiinteisto', ?, ?, 'mml', unixepoch())",
+              "VALUES ('FI', 'municipality', ?, 'median_total_eur', 'okt_kiinteisto', ?, ?, 'mml', unixepoch()) " +
+              MARKET_UPSERT_CONFLICT +
+              "fetched_at = excluded.fetched_at",
           )
           .bind(name, period, median),
       );
@@ -101,6 +137,7 @@ export async function refreshMarketStats(db: D1Database): Promise<number> {
     for (let i = 0; i < statements.length; i += UPSERT_BATCH) {
       await db.batch(statements.slice(i, i + UPSERT_BATCH));
     }
+    mediansCache.clear();
     return statements.length;
   } catch {
     return 0;
@@ -146,9 +183,11 @@ export async function refreshNordicMarketStats(db: D1Database): Promise<number> 
       statements.push(
         db
           .prepare(
-            "INSERT OR REPLACE INTO market_stats " +
+            "INSERT INTO market_stats " +
               "(country, area_kind, area_code, metric, property_kind, period, value, source, fetched_at) " +
-              "VALUES (?, 'municipality', ?, 'median_ppm2_eur', 'okt_kiinteisto', ?, ?, 'kontu_asking', unixepoch())",
+              "VALUES (?, 'municipality', ?, 'median_ppm2_eur', 'okt_kiinteisto', ?, ?, 'kontu_asking', unixepoch()) " +
+              MARKET_UPSERT_CONFLICT +
+              "fetched_at = excluded.fetched_at WHERE market_stats.value IS NOT excluded.value",
           )
           .bind(b.country, b.name, period, median),
       );
@@ -157,6 +196,7 @@ export async function refreshNordicMarketStats(db: D1Database): Promise<number> 
     for (let i = 0; i < statements.length; i += UPSERT_BATCH) {
       await db.batch(statements.slice(i, i + UPSERT_BATCH));
     }
+    mediansCache.clear();
     return statements.length;
   } catch {
     return 0;
@@ -181,37 +221,15 @@ export function fairnessBand(ratio: number | null): string {
 
 /** `country|name` (lowercased+folded municipality) → median total price, from `market_stats`. */
 export async function loadMedians(db: D1Database): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const { results } = await db
-    .prepare(
-      "SELECT country, area_code, value FROM market_stats m WHERE metric = 'median_total_eur' " +
-        "AND period = (SELECT MAX(period) FROM market_stats WHERE metric = 'median_total_eur' " +
-        "AND country = m.country AND area_code = m.area_code)",
-    )
-    .all<{ country: string; area_code: string; value: number }>();
-  for (const r of results) {
-    if (r.value != null) out.set(`${r.country}|${r.area_code}`, r.value);
-  }
-  return out;
+  return cachedMedians(db, "median_total_eur");
 }
 
 /** `country|name` → median price-per-m² (the size-normalized non-FI benchmark). */
 export async function loadPpm2Medians(db: D1Database): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
-  const { results } = await db
-    .prepare(
-      "SELECT country, area_code, value FROM market_stats m WHERE metric = 'median_ppm2_eur' " +
-        "AND period = (SELECT MAX(period) FROM market_stats WHERE metric = 'median_ppm2_eur' " +
-        "AND country = m.country AND area_code = m.area_code)",
-    )
-    .all<{ country: string; area_code: string; value: number }>();
-  for (const r of results) {
-    if (r.value != null) out.set(`${r.country}|${r.area_code}`, r.value);
-  }
-  return out;
+  return cachedMedians(db, "median_ppm2_eur");
 }
 
-/** True if no median row exists or the freshest one is older than 24h. */
+/** True if no median row exists or the freshest one is older than 30 days (MML publishes yearly). */
 export async function marketIsStale(db: D1Database): Promise<boolean> {
   const row = await db
     .prepare("SELECT MAX(fetched_at) AS latest FROM market_stats WHERE metric = 'median_total_eur'")
