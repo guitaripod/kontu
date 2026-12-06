@@ -1,0 +1,9 @@
+DROP INDEX IF EXISTS idx_listings_city_price;
+DROP INDEX IF EXISTS idx_listings_status_price;
+DROP INDEX IF EXISTS idx_listings_type_city;
+DROP INDEX IF EXISTS idx_listings_ppm2;
+DROP INDEX IF EXISTS idx_listings_shore;
+DROP INDEX IF EXISTS idx_listings_year;
+DROP INDEX IF EXISTS idx_listings_country_city_price;
+DROP INDEX IF EXISTS idx_listings_country_status_price;
+DROP INDEX IF EXISTS idx_listings_country_type_city;
