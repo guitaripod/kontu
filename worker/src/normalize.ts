@@ -350,44 +350,6 @@ export function extractRiskStructures(text: unknown, country: string = "FI"): st
   return found;
 }
 
-const HASH_FIELDS: Array<keyof NormalizedListing> = [
-  "price_eur",
-  "debt_free_price_eur",
-  "debt_share_eur",
-  "status",
-  "living_area_m2",
-  "room_count",
-  "year_built",
-  "property_type",
-  "holding_form",
-  "heating_type",
-  "energy_class",
-  "shore",
-  "plot_ownership",
-  "address",
-  "municipality",
-  "postal_code",
-];
-
-/**
- * FNV-1a 32-bit hex of the change-relevant normalized fields. Stable across
- * runs for identical input; used for cheap "did anything change" detection.
- */
-export function contentHash(row: Partial<NormalizedListing>): string {
-  const parts: string[] = [];
-  for (const field of HASH_FIELDS) {
-    const v = row[field];
-    parts.push(`${field}=${Array.isArray(v) ? v.join(",") : v ?? ""}`);
-  }
-  const s = parts.join("|");
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
-
 function splitAddress(address: string | null): { street: string | null; houseNo: string | null } {
   if (!address) return { street: null, houseNo: null };
   const m = address.match(/^(.*?)(\d+[a-zA-Z]?)\s*$/);

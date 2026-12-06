@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildListingsWhere, knownTotal } from "../src/db";
+import { buildListingsWhere, knownTotal, listingHash } from "../src/db";
+import { normalizeOikotieCard } from "../src/normalize";
 
 describe("buildListingsWhere", () => {
   it("returns no WHERE clause and no binds for an empty filter", () => {
@@ -110,5 +111,23 @@ describe("missing", () => {
     );
     expect(buildListingsWhere({ missing: "year" }).where).toBe("WHERE l.year_built IS NULL");
     expect(buildListingsWhere({ missing: "colour" }).where).toBe("");
+  });
+});
+
+describe("listingHash", () => {
+  const card = { id: 1, price: "100000", city: "Kuopio", size: "80", rooms: "3", url: "https://a" };
+
+  it("is stable for identical portal data", async () => {
+    expect(await listingHash(normalizeOikotieCard(card))).toBe(await listingHash(normalizeOikotieCard({ ...card })));
+  });
+
+  it("changes when any stored value changes, not only the price", async () => {
+    const base = await listingHash(normalizeOikotieCard(card));
+    expect(await listingHash(normalizeOikotieCard({ ...card, price: "110000" }))).not.toBe(base);
+    expect(await listingHash(normalizeOikotieCard({ ...card, url: "https://b" }))).not.toBe(base);
+  });
+
+  it("produces 24 hex characters", async () => {
+    expect(await listingHash(normalizeOikotieCard(card))).toMatch(/^[0-9a-f]{24}$/);
   });
 });

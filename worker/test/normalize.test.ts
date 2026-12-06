@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   asciiFold,
-  contentHash,
   etuoviPhotoUrls,
   extractRiskStructures,
   fingerprint,
@@ -466,31 +465,6 @@ describe("oikotie detail enrichment", () => {
       normalizeOikotieCard({ id: "z", buildingData: { buildingType: 4 }, details: { Kunto: "Ei arvioitu" } })
         .condition_class,
     ).toBeNull();
-  });
-});
-
-describe("contentHash", () => {
-  it("is stable for identical normalized fields", () => {
-    const a = normalizeOikotieCard({ id: 1, price: "100000", city: "Kuopio", size: "80", rooms: "3" });
-    const b = normalizeOikotieCard({ id: 1, price: "100000", city: "Kuopio", size: "80", rooms: "3" });
-    expect(contentHash(a)).toBe(contentHash(b));
-  });
-
-  it("changes when a tracked field changes", () => {
-    const a = normalizeOikotieCard({ id: 1, price: "100000", city: "Kuopio", size: "80", rooms: "3" });
-    const b = normalizeOikotieCard({ id: 1, price: "110000", city: "Kuopio", size: "80", rooms: "3" });
-    expect(contentHash(a)).not.toBe(contentHash(b));
-  });
-
-  it("ignores untracked fields like url", () => {
-    const a = normalizeOikotieCard({ id: 1, price: "100000", url: "https://a", size: "80", rooms: "3", city: "X" });
-    const b = normalizeOikotieCard({ id: 1, price: "100000", url: "https://b", size: "80", rooms: "3", city: "X" });
-    expect(contentHash(a)).toBe(contentHash(b));
-  });
-
-  it("produces an 8-char hex string", () => {
-    const n = normalizeOikotieCard({ id: 1, price: "100000" });
-    expect(contentHash(n)).toMatch(/^[0-9a-f]{8}$/);
   });
 });
 

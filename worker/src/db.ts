@@ -4,7 +4,7 @@
  * crawler, enrichment and API compose.
  */
 import type { NormalizedListing } from "./normalize";
-import { asciiFold, contentHash, fingerprintFor } from "./normalize";
+import { asciiFold, fingerprintFor } from "./normalize";
 
 export interface ListingRow {
   id: number;
@@ -705,14 +705,42 @@ export async function upsertProperty(db: D1Database, n: NormalizedListing): Prom
   return row?.id ?? 0;
 }
 
-/** Insert or update one listing, linking to its property, returning diff metadata. */
+/**
+ * SHA-256 (first 96 bits, hex) of every value an upsert stores except the property link
+ * and the timestamps, so a listing the portal serves unchanged is recognised and only
+ * its last_seen moves.
+ */
+export async function listingHash(n: NormalizedListing): Promise<string> {
+  const values = listingValues(n, null, "", 0).slice(1, -3);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(values)));
+  return [...new Uint8Array(digest).slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Insert or update one listing, linking to its property, returning diff metadata. A
+ * listing seen again with identical data writes one row (last_seen) instead of
+ * rewriting every column and all fourteen listings indexes.
+ */
 export async function upsertListing(db: D1Database, n: NormalizedListing): Promise<UpsertResult> {
   const ts = now();
-  const hash = contentHash(n);
+  const hash = await listingHash(n);
   const existing = await db
-    .prepare("SELECT id, price_eur, status, first_seen FROM listings WHERE portal = ? AND portal_listing_id = ?")
+    .prepare("SELECT id, property_id, price_eur, status, content_hash FROM listings WHERE portal = ? AND portal_listing_id = ?")
     .bind(n.portal, n.portal_listing_id)
-    .first<{ id: number; price_eur: number | null; status: string; first_seen: number }>();
+    .first<{ id: number; property_id: number | null; price_eur: number | null; status: string; content_hash: string | null }>();
+
+  if (existing && existing.property_id != null && existing.content_hash === hash) {
+    await db.prepare("UPDATE listings SET last_seen = ? WHERE id = ?").bind(ts, existing.id).run();
+    return {
+      listingId: existing.id,
+      inserted: false,
+      oldPrice: existing.price_eur,
+      newPrice: n.price_eur,
+      oldStatus: existing.status,
+      newStatus: n.status,
+      changed: false,
+    };
+  }
 
   const propertyId = await upsertProperty(db, n);
 
@@ -900,7 +928,9 @@ export async function recordPhoto(
     db
       .prepare(
         "INSERT INTO listing_photos (listing_id, position, r2_key, content_type, source_url) VALUES (?, ?, ?, ?, ?) " +
-          "ON CONFLICT(listing_id, position) DO UPDATE SET r2_key = excluded.r2_key, content_type = excluded.content_type, source_url = excluded.source_url",
+          "ON CONFLICT(listing_id, position) DO UPDATE SET r2_key = excluded.r2_key, content_type = excluded.content_type, source_url = excluded.source_url " +
+          "WHERE listing_photos.r2_key IS NOT excluded.r2_key OR listing_photos.content_type IS NOT excluded.content_type " +
+          "OR listing_photos.source_url IS NOT excluded.source_url",
       )
       .bind(listingId, position, r2Key, contentType, sourceUrl),
     db
