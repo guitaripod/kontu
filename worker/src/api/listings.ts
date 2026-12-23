@@ -53,11 +53,20 @@ import {
   isForeignListing,
   coerceNormalized,
 } from "../normalize";
+import { forgetScanStats } from "../scan";
 import { computeFairness, loadMedians, loadPpm2Medians, marketIsStale, refreshMarketStats, refreshNordicMarketStats } from "../fairprice";
 
 export const api = new Hono<{ Bindings: Env }>();
 
 const INTEGER_DEFAULT_KEYS = new Set(["loan_term_years"]);
+
+/// Every route that takes listings in forgets the public page's counts once it is done.
+for (const route of ["/sync", "/import", "/import-normalized"]) {
+  api.use(route, async (c, next) => {
+    await next();
+    await forgetScanStats(c.env.DB);
+  });
+}
 
 api.get("/listings", async (c) => {
   const filter = parseListingsFilter(c.req.query.bind(c.req), c.req.queries.bind(c.req));

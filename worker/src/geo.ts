@@ -153,7 +153,9 @@ export async function enrichBatch(db: D1Database, limit: number): Promise<number
  * coastline), else `ei_rantaa`. Runs a small batch per scheduled tick so every
  * listing eventually gets a shore signal without a portal-provided field. This is
  * what lets a Swedish/Norwegian lakeside match be DETECTED automatically. FI keeps
- * its portal shore (only NULL shores are filled).
+ * its portal shore (only NULL shores are filled). The newest listings go first, straight
+ * off `idx_listings_shore_pending`, so a batch reads the listings it probes and not the
+ * thousands that wait.
  */
 export async function enrichShoreBatch(db: D1Database, limit: number): Promise<number> {
   let done = 0;
@@ -161,7 +163,7 @@ export async function enrichShoreBatch(db: D1Database, limit: number): Promise<n
     const { results } = await db
       .prepare(
         "SELECT id, lat, lon FROM listings WHERE shore IS NULL AND lat IS NOT NULL AND lon IS NOT NULL " +
-          "AND status = 'active' ORDER BY last_seen DESC LIMIT ?",
+          "AND status = 'active' ORDER BY first_seen DESC LIMIT ?",
       )
       .bind(limit)
       .all<{ id: number; lat: number; lon: number }>();
